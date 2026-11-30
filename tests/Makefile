@@ -1,4 +1,4 @@
-MAPLE ?= maple
+MAPLE_BIN ?= maple
 
 # Examples: make FILE=examples.mpl QUIET_MODE=-q
 # Use HEURISTICS=-DUSE_REALCERTIFY to select the alternate heuristic.
@@ -18,7 +18,7 @@ library:
 	$(MAKE) -C ..
 
 impl: library
-	$(MAPLE) "$(FILE)" $(QUIET_MODE) $(HEURISTICS) $(FLAGS) > "$(OUTPUT_FILE)"
+	$(MAPLE_BIN) "$(FILE)" $(QUIET_MODE) $(HEURISTICS) $(FLAGS) > "$(OUTPUT_FILE)"
 
 clean:
 	rm -f -- "$(OUTPUT_FILE)" "$(LOG_FILE)"
