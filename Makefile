@@ -1,5 +1,5 @@
 PROJECT_NAME ?= StrictlyPositiveCert
-MAPLE ?= maple
+MAPLE_BIN ?= maple
 PYTHON ?= python3
 
 # Override these on the command line to customize the library build.
@@ -14,7 +14,7 @@ VALUES ?= -DN_GUESS_AVKL=70
 all: $(PROJECT_NAME).mla
 
 $(PROJECT_NAME).mla: $(wildcard src/*.mpl) scripts/installation_script.mpl
-	$(MAPLE) -q $(FLAGS) $(DEBUG_MODE) $(VALUES) ./scripts/installation_script.mpl
+	$(MAPLE_BIN) -q $(FLAGS) $(DEBUG_MODE) $(VALUES) ./scripts/installation_script.mpl
 
 clean:
 	rm -f -- "$(PROJECT_NAME).mla"

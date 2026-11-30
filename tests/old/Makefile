@@ -1,4 +1,4 @@
-MAPLE ?= maple
+MAPLE_BIN ?= maple
 
 FILE ?= to_discuss.mpl
 QUIET_MODE ?= -q
@@ -9,7 +9,7 @@ OUTPUT ?= output.txt
 .PHONY: all clean
 
 all:
-	$(MAPLE) "$(FILE)" $(QUIET_MODE) $(HEURISTIC) > "$(OUTPUT)"
+	$(MAPLE_BIN) "$(FILE)" $(QUIET_MODE) $(HEURISTIC) > "$(OUTPUT)"
 
 clean:
 	rm -f -- "$(OUTPUT)"
