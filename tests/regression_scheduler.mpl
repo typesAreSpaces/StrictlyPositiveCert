@@ -47,6 +47,75 @@ local visits := [], caught, started, original_positive, spin_until;
             error "transient timeout lost its candidate or consumed its trial budget";
         end if;
 
+        # Exponents are searched by doubling (k_min, k_min+1, k_min+3, ...),
+        # then bisection between the last failure and the first success.
+        # Each exponent here is decided by its first lambda.
+        visits := [];
+        StrictlyPositiveCert:-monogenic_search_trial := proc(f, g, x, k, M, base, sg, lambda)
+            visits := [op(visits), k];
+            return [1, 0, `if`(k >= 37, "ok", "infeasible")];
+        end proc;
+        StrictlyPositiveCert:-monogenicCertificates(f,g,x,max_k=100);
+        if visits <> [0,1,3,7,15,31,63,47,39,35,37,36] then
+            error "exponent doubling and bisection visited %1", visits;
+        end if;
+        # The doubling stage caps at max_k and still tries max_k itself.
+        visits := [];
+        StrictlyPositiveCert:-monogenicCertificates(f,g,x,max_k=40);
+        if visits <> [0,1,3,7,15,31,40,35,37,36] then
+            error "doubling did not stop at max_k: %1", visits;
+        end if;
+        visits := [];
+        caught := false;
+        try StrictlyPositiveCert:-monogenicCertificates(f,g,x,max_k=20);
+        catch "monogenic certificate search exhausted max_k": caught := true;
+        end try;
+        if not caught or visits <> [0,1,3,7,15,20] then
+            error "exponents below the threshold were reported as a certificate: %1", visits;
+        end if;
+        # k_min skips exponents whose product cannot dominate f's leading term:
+        # deg 7 f against deg 2 g needs 2*(2k+1) >= 7, i.e. k >= 2.
+        visits := [];
+        try StrictlyPositiveCert:-monogenicCertificates(x^7+2,1-x^2,x,max_k=10);
+        catch "monogenic certificate search exhausted max_k":
+        end try;
+        if visits <> [2,3,5,9,10] then error "k_min was not the first exponent: %1", visits; end if;
+
+        # A budget spent while refining keeps the certificate already found.
+        visits := [];
+        StrictlyPositiveCert:-monogenic_search_trial := proc(f, g, x, k, M, base, sg, lambda)
+        local spin_until := time()+3/10;
+            visits := [op(visits), k];
+            if k >= 5 then return [1, 0, "ok"]; end if;
+            while time() < spin_until do end do;
+            return [1, 0, "infeasible"];
+        end proc;
+        caught := false;
+        try
+            cert := StrictlyPositiveCert:-monogenicCertificates(f,g,x,max_k=100,max_search_time=1,
+                                                                query_time_limit=10);
+        catch: caught := true;
+        end try;
+        if caught or visits[1..5] <> [0,1,3,7,5] then
+            error "refinement lost its certificate to the search budget: %1, %2", visits, lastexception;
+        end if;
+
+        # Query limits learned on one exponent carry over to the next one:
+        # after k=0 needed one doubling, k=1 (taking 3/20 s) runs under the
+        # doubled 1/5 s limit instead of timing out first at 1/10 s.
+        visits := [];
+        StrictlyPositiveCert:-monogenic_search_trial := proc(f, g, x, k, M, base, sg, lambda)
+        local spin_until := time()+3/20;
+            visits := [op(visits), k];
+            if nops(visits) = 1 then error "time expired"; end if;
+            if k = 0 then return [1, 0, "infeasible"]; end if;
+            while time() < spin_until do end do;
+            return [1, 0, "ok"];
+        end proc;
+        StrictlyPositiveCert:-monogenicCertificates(f,g,x,max_k=4,max_query_retries=1,
+                                                    query_time_limit=1/10);
+        if visits <> [0,0,1] then error "query limit was not carried across exponents: %1", visits; end if;
+
         # Errors other than timeouts must reach the caller unchanged.
         StrictlyPositiveCert:-monogenic_search_trial := proc()
             error "scheduler test solver failure";
@@ -120,6 +189,6 @@ local visits := [], caught, started, original_positive, spin_until;
     if expand(x+3/2-cert[1]-cert[2]*(1-x^2)) <> 0 then
         error "interrupted search left a stale deadline";
     end if;
-    printf("PASS: interleaved search, retry state, query limits, deadline, solver errors, and Stengle regression\n");
+    printf("PASS: exponent doubling and bisection, retry state, query limits, deadline, solver errors, and Stengle regression\n");
 end proc:
 check_scheduler():

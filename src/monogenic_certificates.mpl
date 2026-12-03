@@ -141,9 +141,8 @@ monogenicCertificates := proc(f0, g0, x::name,
                                search_deadline::{numeric,identical(FAIL)} := FAIL,
                                max_sos_iterations::nonnegint := 64, output_sos::truefalse := false})
 local f := expand(f0), g := expand(g0), dg, df, m, M, bounds, regions;
-local k, next_k := 0, round := 0, active := 0, lambda, lo, hi, iteration, retries;
-local states := table(), bases := table(), products := table();
-local trial, status, base, h, started := time(), remaining, allowance;
+local k, k_min, lo, hi, step, result, best := FAIL, level := 0;
+local started := time(), try_exponent;
     if not type(f, polynom(rational, x)) or not type(g, polynom(rational, x)) then
         error "f and g must be univariate polynomials with rational coefficients";
     end if;
@@ -163,34 +162,28 @@ local trial, status, base, h, started := time(), remaining, allowance;
     bounds := timelimit(max_search_time, monogenic_search_bounds(f, g, x));
     m, M, regions := op(bounds);
 
-    # Admit higher degrees gradually; advance every active lambda search once.
-    # Square-spaced admission avoids building many high-degree states while a
-    # low-degree search is still making progress. If none remain, admit immediately.
-    # State = [lambda, lower bracket, upper bracket, completed trials, retries].
-    while active > 0 or next_k <= max_k do
-        if next_k <= max_k and (round >= next_k^2 or active = 0) then
-            k := next_k;
-            next_k := next_k+1;
-            states[k] := FAIL;
-            if not (dg*(2*k+1) < df and
-                    not (type(df, even) and lcoeff(f, x) > 0)) then
-                states[k] := [m*(2*k+1)/(2*M), 0, 0, 0, 0];
-                bases[k] := FAIL;
-                products[k] := FAIL;
-                active := active+1;
-            end if;
-        end if;
-        for k from 0 to next_k-1 do
-            if states[k] = FAIL then next; end if;
-            lambda, lo, hi, iteration, retries := op(states[k]);
+    # Bisect lambda for one exponent k, starting from lambda = m*(2k+1)/(2M).
+    # Returns [h, base, lambda, k] on success; "infeasible" when one lambda is
+    # both too big on {g>0} and too small on {g<=0}, which rules out every
+    # lambda for this k (h is monotone in lambda on each region); "undecided"
+    # when the bisection or retry budget is spent, which proves nothing.
+    # Query limits grow geometrically: level counts the doublings needed so
+    # far and is shared by all exponents, so once trials take longer than
+    # query_time_limit, later (larger, slower) trials do not pay the short
+    # timed-out attempts again. max_query_retries bounds consecutive timeouts
+    # of one candidate.
+    try_exponent := proc(k)
+    local lambda := m*(2*k+1)/(2*M), lo := 0, hi := 0, iteration := 0, retries := 0;
+    local base := FAIL, sg := FAIL, trial, status, remaining, allowance;
+        while true do
             remaining := max_search_time-(time()-started);
             if remaining <= 0 then
                 error "monogenic certificate search exhausted max_search_time=%1", max_search_time;
             end if;
-            allowance := min(query_time_limit*2^retries, remaining);
+            allowance := min(query_time_limit*2^level, remaining);
             try
                 trial := timelimit(allowance,
-                                   monogenic_search_trial(f, g, x, k, M, bases[k], products[k], lambda, regions));
+                                   monogenic_search_trial(f, g, x, k, M, base, sg, lambda, regions));
             catch "time expired":
                 # This handler also catches an enclosing timelimit that fired
                 # during the trial; Maple then disarms that outer limit, so
@@ -199,40 +192,87 @@ local trial, status, base, h, started := time(), remaining, allowance;
                     error "time expired";
                 end if;
                 DEBUG(__FILE__, __LINE__, lprint(">> Deferred monogenic trial k, iteration, retry", k, iteration, retries));
-                if retries >= max_query_retries then
-                    states[k] := FAIL;
-                    bases[k] := FAIL; products[k] := FAIL;
-                    active := active-1;
-                else
-                    # Keep the same lambda and brackets; timeouts prove nothing.
-                    states[k] := [lambda, lo, hi, iteration, retries+1];
-                end if;
+                if retries >= max_query_retries then return "undecided"; end if;
+                # Keep the same lambda and brackets; timeouts prove nothing.
+                retries := retries+1;
+                level := level+1;
                 next;
             end try;
-            bases[k], products[k], status := op(trial);
+            base, sg, status := op(trial);
+            retries := 0;
             if status = "ok" then
-                base := bases[k];
-                h := expand(f-lambda*products[k]);
-                DEBUG(__FILE__, __LINE__, lprint(">> monogenic certificate k, lambda", k, lambda));
-                if output_sos then
-                    return [monogenic_exact_sos(h, x, max_sos_iterations), [[lambda, base]]];
-                end if;
-                return [h, expand(lambda*base^2)];
-            end if;
-            if status = "infeasible" or iteration >= max_bisection then
-                states[k] := FAIL;
-                bases[k] := FAIL; products[k] := FAIL;
-                active := active-1;
-                next;
+                return [expand(f-lambda*sg), base, lambda, k];
+            elif status = "infeasible" then
+                return "infeasible";
+            elif iteration >= max_bisection then
+                return "undecided";
             end if;
             if status = "small" then lo := lambda; else hi := lambda; end if;
             if lo = 0 then lambda := hi/2;
             elif hi = 0 then lambda := 2*lo;
             else lambda := (lo+hi)/2;
             end if;
-            states[k] := [lambda, lo, hi, iteration+1, 0];
+            iteration := iteration+1;
         end do;
-        round := round+1;
+    end proc;
+
+    # Below k_min the product lambda*base^2*g cannot dominate the leading
+    # term of f, unless f is already of even degree with positive leading
+    # coefficient.
+    if type(df, even) and lcoeff(f, x) > 0 then
+        k_min := 0;
+    else
+        k_min := max(0, ceil((df/dg-1)/2));
+    end if;
+
+    # Search on the exponent k. Larger k makes the damping factor
+    # ((M-g)/M)^(2k) stronger, so feasibility is treated as monotone in k:
+    # 1. Doubling: try k_min, k_min+1, k_min+3, k_min+7, ..., capped at max_k,
+    #    until one exponent yields a certificate.
+    # 2. Bisection: between the last exponent that failed and the first that
+    #    succeeded, look for a smaller exponent (a lower-degree certificate).
+    # Every returned certificate is verified exactly by its own trial, so if
+    # monotonicity fails the search only loses minimality, never soundness.
+    # The cost of a trial grows quickly with k, so this visits O(log k) exponents
+    # where a scan of every k up to the answer would visit k of them.
+    lo := k_min-1;
+    k := k_min;
+    step := 1;
+    while k <= max_k do
+        result := try_exponent(k);
+        if type(result, list) then
+            best := result;
+            break;
+        end if;
+        lo := k;
+        if k = max_k then break; end if;
+        k := min(k+step, max_k);
+        step := 2*step;
     end do;
-    error "monogenic certificate search exhausted max_k=%1, max_bisection=%2, and max_query_retries=%3", max_k, max_bisection, max_query_retries;
+    if best = FAIL then
+        error "monogenic certificate search exhausted max_k=%1, max_bisection=%2, and max_query_retries=%3", max_k, max_bisection, max_query_retries;
+    end if;
+    hi := best[4];
+    # Refinement only lowers the degree: once the budget is spent, keep the
+    # certificate already found instead of failing.
+    try
+        while hi-lo > 1 do
+            k := iquo(lo+hi, 2);
+            result := try_exponent(k);
+            if type(result, list) then
+                best := result;
+                hi := k;
+            else
+                lo := k;
+            end if;
+        end do;
+    catch "monogenic certificate search exhausted max_search_time", "time expired":
+        DEBUG(__FILE__, __LINE__, lprint(">> Monogenic exponent refinement stopped by the search budget at k", hi));
+    end try;
+
+    DEBUG(__FILE__, __LINE__, lprint(">> monogenic certificate k, lambda", best[4], best[3]));
+    if output_sos then
+        return [monogenic_exact_sos(best[1], x, max_sos_iterations), [[best[3], best[2]]]];
+    end if;
+    return [best[1], expand(best[3]*best[2]^2)];
 end proc;
