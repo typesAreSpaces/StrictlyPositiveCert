@@ -146,28 +146,22 @@ classification, and dyadic bounds against `SemiAlgebraic` as an independent orac
 
 ## Exact Averkov parameter search
 
-The Averkov stage checks strict positivity on its compact bound using exact
-sign cells and Sturm counts. It chooses a positive dyadic `gamma` such that
-all generators are at most `2*gamma` on that set. Its epsilon search looks for
-a large valid `eps`, meaning no point satisfies `f <= 0` and every
-`g_i + 2*eps >= 0`; the original feasible set is checked first to reject invalid
-positivity inputs. Validity is monotone, so `findEps` doubles from 1 while valid
-(at most 64 doublings) or halves until valid, then runs three bisection steps
-between the last valid and first invalid values and returns the last valid one.
-It returns 1 immediately when there is nothing to separate. A larger `eps`
-makes the Averkov exponent converge much faster.
+If `f` is strictly positive on the compact bound `{B >= 0}`, the fallback
+returns zero multipliers. Otherwise it tests generators from last to first.
+It drops a generator if no point on the bound violates its inequality while
+satisfying every other active constraint. Exact sign cells preserve isolated
+points. Sequential removal favors the first of equivalent generators.
 
-The prefactor is fixed at one. Exponents increase, up to `max_averkov_N=256`.
-Candidates are first rejected cheaply by evaluating the residual on a rational
-grid of points in `{B >= 0}`; doubling and the optional binary search use only
-this test. The final exponent is then verified strictly positive on the bound
-with exact sign decisions, and doubling resumes if that check fails. No
-monotonicity is assumed.
-No floating-point minimization, maximization, logarithms, or symbolic alpha
-optimization is used in this stage. Certificate degrees and coefficient sizes
-may differ, and the exact search does not promise a minimum-degree certificate.
-`N_GUESS_AVKL` remains an optional extra probe
-when exponent doubling crosses the configured guess.
+The second pass considers only points on the bound where `f <= 0`. It can
+drop further constraints that are essential elsewhere. Both passes preserve
+the original multiplier positions. The monogenic stage can still contribute
+to omitted entries through the original representation of `B`.
+
+The fallback uses the per-generator Chebyshev construction below. A rational
+sample grid can reject a candidate level cheaply. Every accepted level passes
+an exact positivity check on the whole bound. The search doubles levels and
+optionally bisects them, subject to `max_averkov_N`. The first successful
+certificate need not have minimum degree.
 
 ## Symbolic univariate reductions
 
@@ -221,7 +215,7 @@ These limits remain cooperative Maple limits; a native operation can overrun its
 allowance. The fixed square directions and the exponent cap do not guarantee
 minimum-degree output. Standalone `monogenicCertificates` behavior is unchanged.
 
-## Univariate Chebyshev construction in `averkov_lemma_7` (experiment_univheuristics)
+## Univariate Chebyshev construction in `averkov_lemma_7`
 
 `averkov_lemma_7` uses a univariate refinement of Averkov's Lemma 7 with
 Chebyshev multipliers `lambda_j*T_{n_j}((g_j-gamma_j)/gamma_j)^2`:
@@ -230,12 +224,30 @@ Chebyshev multipliers `lambda_j*T_{n_j}((g_j-gamma_j)/gamma_j)^2`:
   Generators made redundant there by the others are dropped, highest degree
   first, and get multiplier 0.
 - Each remaining generator has its own range bound `gamma_j`, separation
-  margin `eps_j`, scale `lambda_j = mu/(4*|J|*gamma_j)` and certified exponent
-  `n_j ~ sqrt(gamma_j/eps_j)`. The margins start from `findEps` and are
+  margin `eps_j`, scale `lambda_j = mu/(4*|J|*gamma_j)` and estimated exponent
+  `n_j`. The margins start from `findEps` and are
   enlarged one at a time.
 - The search runs over a level `k`. Generator `j` uses `max(1, ceil(k*n_j/K))`
   with `K = max n_j`, and `max_averkov_N` caps `k`, which is the largest
   exponent used.
 
-All constants come from exact univariate sign decisions, and every accepted
-level is verified exactly.
+### Why sufficiently large levels work
+
+On the relaxed set where all retained generators satisfy `g_j >= -2*eps_j`
+inside the bound, the algorithm chooses a positive lower bound `mu` for `f`.
+An empty relaxed set permits any positive `mu`. For each nonnegative generator,
+the Chebyshev argument lies in `[-1,1]`. Its contribution decreases the
+residual by at most `2*gamma_j*lambda_j = mu/(2*|J|)`. Together they cost at
+most `mu/2`. Negative generators only increase the residual.
+
+Outside the relaxed set but still on the bound, some `g_j < -2*eps_j`
+increases the residual by at least
+
+    2*eps_j*lambda_j*T_{n_j}(1+2*eps_j/gamma_j)^2.
+
+This diverges for each retained generator as the level grows because
+`T_n(cosh(t)) = cosh(n*t)` and each exponent tends to infinity. There are
+finitely many generators and `f` is bounded below on the compact bound.
+The residual is therefore eventually strictly positive throughout the bound.
+Numerical exponent estimates guide the search. Exact checks verify success,
+and the configured cap can stop the search before it succeeds.

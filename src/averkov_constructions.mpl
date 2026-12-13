@@ -102,24 +102,54 @@ local c := 1, lo, mid, i;
     return c;
 end proc;
 
+# Return original indices needed on {B >= 0}. Before testing i, prefix[i]
+# enforces B and every earlier constraint. Suffix enforces only the later
+# constraints retained so far. Removing one at a time preserves duplicates'
+# joint effect and favors the first representative in the input.
+local averkov_active_indices := proc(gens, B, cells, x, charts)
+local prefix := table(), suffix := [[-infinity,infinity,false,false]];
+local keep := [], i, witnesses;
+    prefix[1] := cells;
+    for i from 1 to nops(gens) do
+        if gens[i] = B then
+            prefix[i+1] := prefix[i];
+            next;
+        end if;
+        charts[i] := univariate_sign_chart(gens[i],x);
+        prefix[i+1] := univariate_intersect_cells(prefix[i],
+                           univariate_select_cells(charts[i],"nonnegative"));
+    end do;
+    for i from nops(gens) by -1 to 1 do
+        if gens[i] = B then next; end if;
+        witnesses := univariate_intersect_cells(prefix[i],suffix);
+        if univariate_intersect_cells(witnesses,
+               univariate_select_cells(charts[i],"negative")) <> [] then
+            keep := [i,op(keep)];
+            suffix := univariate_intersect_cells(suffix,
+                          univariate_select_cells(charts[i],"nonnegative"));
+        end if;
+    end do;
+    return keep;
+end proc;
+
 # Return SOS multipliers H such that f-dot_product(H,gens)>0 on {B_poly>=0}.
 # Every bound and every accepted exponent is checked by exact sign decisions.
 # Time is bounded by the caller's timelimit; max_N bounds the exponent search.
 #
 # Univariate refinement of Averkov's Lemma 7 with Chebyshev multipliers.
-# Let T = {B>=0, f<=0} (finitely many cells). Only generators J that are
-# negative somewhere on T can help, and each j in J gets its own constants:
-#   phi_j(t) = lambda_j*t*T_{n_j}((t-gamma_j)/gamma_j)^2,  g_j <= 2*gamma_j on B,
-#   lambda_j = mu/(4*|J|*gamma_j),  mu <= f on G = {B>=0, g_j>=-2*eps_j for j in J},
-# where the eps_j are chosen so that G and T are disjoint. Then
-#   * on G: f >= mu and sum phi_j(g_j) <= |J|*2*gamma_j*lambda_j = mu/2;
-#   * off G, some g_j <= -2*eps_j and f-g >= -F-mu/2+2*eps_j*lambda_j*T_{n_j}(1+2*eps_j/gamma_j)^2,
-# which is >= 0 for the exponent of averkov_chebyshev_exponent, of order
-# sqrt(gamma_j/eps_j). The search runs over a level k: generator j uses
-# max(1,ceil(k*n_j/K)), K = max n_j, so k=K reproduces the certified n_j
-# and k is the largest exponent used (the quantity max_N caps).
+# On B >= 0, write phi_j = lambda_j*g_j*T_n((g_j-gamma_j)/gamma_j)^2.
+# Nonnegative generators each cost at most 2*gamma_j*lambda_j = mu/(2*|J|),
+# since |T_n| <= 1 on [-1,1]. Negative generators increase the residual.
+# On G = {B>=0, g_j>=-2*eps_j for all j in J}, f >= mu > 0, so the
+# residual is at least mu/2. Elsewhere some g_j < -2*eps_j contributes
+# at least 2*eps_j*lambda_j*T_n(1+2*eps_j/gamma_j)^2 to the residual.
+# This diverges as n grows by T_n(cosh(t)) = cosh(n*t). All exponents
+# grow with the search level, and f is bounded below on the compact bound.
+# The numerical level estimate guides the search. Exact sign checks decide
+# acceptance, and max_N can stop the search before a sufficient level.
 local averkov_lemma_7 := proc(x, f, gens, B_poly, N_guess,
                               {max_N::nonnegint := 256, gamma_bisection_steps::nonnegint := 4})
+local charts := table(), active;
 local cells, bad_cells, J, j, k, i, gJ, mJ, eps0, eps, valid, lo, hi, mid;
 local gam, mu, F, lam, n_cert, K_cert, exponents, mult, samples, values;
 local N_top := 1, N_bot := 0, residual, sample_ok, exact_ok, next_N, H, e;
@@ -134,12 +164,13 @@ $endif
     end if;
     if max_N=0 then error "Averkov search exhausted max_averkov_N=%1",max_N; end if;
 
-    # 1. The points to repair, and the generators that are negative there.
+    # 1. Preserve feasibility on the entire bound first. Then restrict
+    # to T = {B>=0, f<=0} using the same exact sign charts.
+    active := averkov_active_indices(gens,B_poly,cells,x,charts);
     bad_cells := univariate_intersect_cells(cells,
                     univariate_select_cells(univariate_sign_chart(f,x),"nonpositive"));
     J := select(j -> univariate_intersect_cells(bad_cells,
-                        univariate_select_cells(univariate_sign_chart(gens[j],x),"negative"))<>[],
-                [seq(i,i=1..nops(gens))]);
+                        univariate_select_cells(charts[j],"negative"))<>[],active);
     if J=[] then error "f must be strictly positive on the nonnegative set of the generators"; end if;
     # Drop generators the others make redundant on T, highest degree first:
     # the certificate degree is max_j (2*n_j+1)*deg(g_j).
@@ -204,7 +235,7 @@ $endif
             error "Averkov search exhausted max_averkov_N=%1",max_N;
         end if;
         m := min(2*n,max_N);
-        # Never jump past the certified level; beyond it (only if rounding
+        # Never jump past the estimated level; beyond it (only if rounding
         # made the bound too small) plain doubling resumes.
         if n<K_cert then m := min(m,K_cert); end if;
         # Retain the configured guess as an extra probe within the cap.

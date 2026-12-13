@@ -46,6 +46,35 @@ local x, c := 73205080757/10^11, item, f, gens, eps, H, h, i, caught, original_m
             end if;
         end do;
     end do;
+    # Full-bound elimination favors the first equivalent generator even
+    # when the later degree-based pass on {B>=0,f<=0} would favor x.
+    B := 1-x^2;
+    gens := [B,x^3,x,x+1/2];
+    f := x+1/2;
+    H := StrictlyPositiveCert:-averkov_lemma_7(x,f,gens,B,70);
+    if H[2]=0 or H<>[0,H[2],0,0] or
+    SolveTools:-SemiAlgebraic([B>=0,f-H[2]*x^3<=0],[x])<>[] then
+        error "wrong full-bound representatives: %1",H;
+    end if;
+    # x<=1/2 is essential on B but unnecessary where f<=0.
+    gens := [0,B,x,1/2-x,1];
+    H := StrictlyPositiveCert:-spCertificates(f,gens,x,use_univariate_heuristics=false);
+    if nops(H)<>6 or H[2]<>0 or H[4]=0 or H[5]<>0 or H[6]<>0 or
+    expand(f-StrictlyPositiveCert:-dot_product([1,op(gens)],H))<>0 or
+    ormap(h -> not type(h,polynom(rational,x)) or
+               SolveTools:-SemiAlgebraic([h<0],[x])<>[],H) then
+        error "invalid restored certificate: %1",H;
+    end if;
+    # A constraint needed at only one isolated algebraic point must survive.
+    B := -(x^2-2)^2;
+    H := StrictlyPositiveCert:-averkov_lemma_7(x,x+1,[B,x],B,70);
+    if H[1]<>0 or H[2]=0 then error "lost isolated witness"; end if;
+    caught := false;
+    try StrictlyPositiveCert:-averkov_lemma_7(x,x,[1-x^2,x+1],1-x^2,70);
+    catch "f must be strictly positive": caught := true;
+    end try;
+    if not caught then error "empty reduction accepted invalid input"; end if;
+
     # The gamma bound is checked on B, rather than globally: high even-degree
     # positive generators can be unbounded on R while bounded on the compact set.
     H := StrictlyPositiveCert:-averkov_lemma_7(x,x+1/2,[1-x^2,x,x^4],1-x^2,70);
@@ -73,6 +102,16 @@ local x, c := 73205080757/10^11, item, f, gens, eps, H, h, i, caught, original_m
         error "left benchmark certificate is invalid";
     end if;
 
+    # Per-generator scaling leaves a sign-changing residual in this
+    # example. Check the complete certificate including the bound term.
+    f := (x-53/50)*(-x+53/50)+1;
+    gens := [x-53/50, -x+53/50, 23409/2500-x^2];
+    H := StrictlyPositiveCert:-spCertificates(f,gens,x,use_univariate_heuristics=false);
+    if expand(f-StrictlyPositiveCert:-dot_product([1,op(gens)],H))<>0 or
+    ormap(h -> SolveTools:-SemiAlgebraic([h<0],[x])<>[], H) then
+        error "invalid certificate for shifted singleton";
+    end if;
+
     # A residual already nonnegative on R must not reach the monogenic stage.
     original_monogenic := eval(StrictlyPositiveCert:-monogenicCertificates);
     unprotect(StrictlyPositiveCert:-monogenicCertificates);
@@ -80,8 +119,8 @@ local x, c := 73205080757/10^11, item, f, gens, eps, H, h, i, caught, original_m
         StrictlyPositiveCert:-monogenicCertificates := proc()
             error "monogenic stage reached";
         end proc;
-        f := (x-53/50)*(-x+53/50)+1;
-        gens := [x-53/50, -x+53/50, 23409/2500-x^2];
+        f := 2-x^2;
+        gens := [4-x^2,1-x^2];
         H := StrictlyPositiveCert:-spCertificates(f,gens,x,use_univariate_heuristics=false);
     finally
         StrictlyPositiveCert:-monogenicCertificates := eval(original_monogenic);
