@@ -32,26 +32,54 @@ local u := expand(u0), a := 1, b, bit;
     return a;
 end proc;
 
+# Return original indices needed on {B >= 0}. Before testing i, prefix[i]
+# enforces B and every earlier constraint. Suffix enforces only the later
+# constraints retained so far. Removing one at a time preserves duplicates'
+# joint effect and favors the first representative in the input.
+local averkov_active_indices := proc(gens, B, cells, x)
+local prefix := table(), charts := table(), suffix := [[-infinity,infinity,false,false]];
+local keep := [], i, witnesses;
+    prefix[1] := cells;
+    for i from 1 to nops(gens) do
+        if gens[i] = B then
+            prefix[i+1] := prefix[i];
+            next;
+        end if;
+        charts[i] := univariate_sign_chart(gens[i],x);
+        prefix[i+1] := univariate_intersect_cells(prefix[i],
+                           univariate_select_cells(charts[i],"nonnegative"));
+    end do;
+    for i from nops(gens) by -1 to 1 do
+        if gens[i] = B then next; end if;
+        witnesses := univariate_intersect_cells(prefix[i],suffix);
+        if univariate_intersect_cells(witnesses,
+               univariate_select_cells(charts[i],"negative")) <> [] then
+            keep := [i,op(keep)];
+            suffix := univariate_intersect_cells(suffix,
+                          univariate_select_cells(charts[i],"nonnegative"));
+        end if;
+    end do;
+    return keep;
+end proc;
+
 # Return SOS multipliers H such that f-dot_product(H,gens)>0 on {B_poly>=0}.
 # Every bound and every accepted exponent is checked by exact sign decisions.
 #
 # Default multiplier for generator g, with u = (g-gamma)/gamma, delta = eps/gamma:
 #   T_N(u)^2/T_N(1+delta)^2, a positive rational times a square.
-# Averkov's ((g-gamma)/(gamma+eps))^(2N) is (u/(1+delta))^(2N): both equal 1
-# at g = -eps. Since T_N(t)/t^N increases for t>=1, the Chebyshev multiplier
-# is the smaller one where |u|<=1+delta (g in [-eps,2*gamma]) and the larger
-# one where g<=-eps. So the residual is at least Averkov's, up to a term of
-# size eps where -eps<g<0 (there f>0 by the choice of eps), and the same
-# argument as in Averkov's Lemma 7 gives an admissible exponent. The two
-# multipliers have the same degree, but the Chebyshev one is far smaller on
-# the good set and grows like exp(N*sqrt(2*delta)) rather than exp(N*delta)
-# across g = -eps, so the exponent needed grows like sqrt(gamma/eps) instead
-# of gamma/eps. At N=1 the two multipliers coincide. gamma is not shrunk
-# below 1: like Averkov's, the multiplier vanishes where g = gamma, which
-# small-margin inputs rely on. Compiling with -DAVERKOV_POWER restores
-# Averkov's multiplier.
-local averkov_lemma_7 := proc(x, f, gens, B_poly, N_guess,
+# At g = gamma the numerator vanishes only for odd N. There is no
+# pointwise ordering against the power multiplier on [0,2*gamma].
+# Write D = T_N(1+delta). Since |T_N(u)| <= 1 on [-1,1], nonnegative
+# generators lower the residual by at most 2*m*gamma/D^2 in total.
+# This tends to zero. On the compact subset where all g >= -2*eps,
+# f has a positive minimum if that subset is nonempty. Elsewhere some
+# g < -2*eps raises the residual by at least
+#   2*eps*(T_N(1+2*delta)/D)^2.
+# This diverges by T_N(cosh(t)) = cosh(N*t), while f is bounded on B >= 0.
+# Hence all sufficiently large N work. -DAVERKOV_POWER selects powers.
+local averkov_lemma_7 := proc(x, f, gens0, B_poly, N_guess,
                               {gamma_bisection_steps::nonnegint := 4})
+local gens, indices, result, multipliers;
 local cells, gamma := 1, eps, g_i, samples, values, bounded, gamma_lo, gamma_mid, i;
 local N_top := 1, residual, sample_ok, exact_ok, next_N;
 $ifndef AVERKOV_POWER
@@ -66,8 +94,15 @@ $ifdef LOG_TIME
 $endif
     cells := univariate_select_cells(univariate_sign_chart(B_poly,x),"nonnegative");
     if univariate_positive_on_cells(f,cells,x) then
-        return map(g_i -> 0, gens);
+        return map(g_i -> 0, gens0);
     end if;
+
+    # Keep the bound's original representation for the monogenic stage.
+    indices := averkov_active_indices(gens0,B_poly,cells,x);
+    if indices = [] then
+        error "f must be strictly positive on the nonnegative set of the generators";
+    end if;
+    gens := map(i -> gens0[i], indices);
 
     # Bound each generator value by 2*gamma on the compact set. The exponent
     # grows with gamma/eps, so after doubling, bisect towards the
@@ -156,7 +191,12 @@ $endif
         N_top := next_N(N_top);
     end do;
     DEBUG(__FILE__, __LINE__, lprint(">> Exact Averkov exponent",N_top));
-    return map(g_i -> AVERKOV_SOS(g_i,N_top),gens);
+    multipliers := map(g_i -> AVERKOV_SOS(g_i,N_top),gens);
+    result := map(g_i -> 0, gens0);
+    for i from 1 to nops(indices) do
+        result[indices[i]] := multipliers[i];
+    end do;
+    return result;
 $ifdef LOG_TIME
     finally
         END_LOG_TIME("averkov_lemma_7");

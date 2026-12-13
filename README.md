@@ -143,13 +143,22 @@ classification, and dyadic bounds against `SemiAlgebraic` as an independent orac
 
 ## Exact Averkov parameter search
 
-The Averkov stage checks strict positivity on its compact bound using exact
-sign cells and Sturm counts. It chooses a positive dyadic `gamma` such that
-all generators are at most `2*gamma` on that set. Its epsilon search halves a
-positive rational candidate until no point satisfies `f <= 0` and every
-`g_i + 2*eps >= 0`; the original feasible set is checked first to reject invalid
-positivity inputs. The private `findEps` now returns this safe epsilon directly,
-not the optimal separation threshold used by the earlier implementation.
+If `f` is already strictly positive on `{B >= 0}`, the Averkov stage returns
+zero multipliers. Otherwise it tests generators from last to first using
+exact sign cells. It drops `g_i` if no point of `{B >= 0}` satisfies
+`g_i < 0` and all other still active constraints. Each deletion preserves
+the feasible set on the bound. For example, with `B = 1-x^2` and generators
+`[B, x, 2*x, x+1/2]`, only `x` remains for the Averkov search.
+
+Omitted entries receive zero Averkov multipliers. The monogenic stage still
+uses the original representation of `B`, so those entries can receive a
+contribution in the final certificate. The reduction preserves the original
+generator order and can change the certificate degree in either direction.
+
+The search chooses a positive dyadic `gamma` such that every retained generator
+is at most `2*gamma` on the bound. It checks strict positivity on the feasible
+set, then chooses `eps > 0` so that `f > 0` wherever `B >= 0` and all retained
+generators satisfy `g_i >= -2*eps`.
 
 The prefactor is fixed at one. Exponents increase until the residual is
 verified strictly positive on the bound; the optional binary search retains
@@ -160,15 +169,36 @@ may differ, and the exact search does not promise a minimum-degree certificate.
 `EPS_FACTOR` is no longer used. `N_GUESS_AVKL` remains an optional extra probe
 when exponent doubling crosses the configured guess.
 
-## Chebyshev multiplier in `averkov_lemma_7` (experiment_eps)
+## Chebyshev multiplier in `averkov_lemma_7`
 
 `averkov_lemma_7` replaces Averkov's multiplier `((g-gamma)/(gamma+eps))^(2N)`
 by `T_N(u)^2/T_N(1+eps/gamma)^2` with `u = (g-gamma)/gamma` and `T_N` the
 Chebyshev polynomial of the first kind. Both equal 1 at `g = -eps` and have
-the same degree, and they coincide at `N = 1`. Because `T_N(t)/t^N` increases
-for `t >= 1`, the Chebyshev multiplier is smaller on `-eps <= g <= 2*gamma`
-and larger on `g <= -eps`. The exponent needed grows like `sqrt(gamma/eps)`
-instead of `gamma/eps`. The exponent search and its exact checks are unchanged.
+the same degree, and they coincide at `N = 1`. Neither multiplier is
+pointwise smaller throughout `0 <= g <= 2*gamma`. At `g = gamma`,
+`T_N(0) = cos(N*pi/2)` vanishes only for odd `N`, while the power
+multiplier vanishes for every positive `N`.
+
+### Why a sufficiently large exponent works
+
+Write `delta = eps/gamma`, `D = T_N(1+delta)`, and let `m` count the
+retained generators. On the compact bound, each nonnegative generator
+has `|u| <= 1`, hence `|T_N(u)| <= 1`. Together these generators decrease
+the residual by at most `2*m*gamma/D^2`, which tends uniformly to zero.
+Negative generators can only increase the residual.
+
+On the closed subset where every retained generator satisfies
+`g >= -2*eps`, the choice of epsilon gives a positive minimum of `f`
+if the subset is nonempty. The uniform estimate therefore gives a positive
+residual there for all sufficiently large exponents. At every remaining
+point, some `g < -2*eps` increases the residual by at least
+
+    2*eps * (T_N(1+2*delta) / T_N(1+delta))^2.
+
+This lower bound diverges because `T_N(cosh(t)) = cosh(N*t)` and
+`acosh(1+2*delta) > acosh(1+delta) > 0`. Since `f` is bounded on the
+compact bound, the residual eventually stays positive everywhere on it.
+This argument gives no ordering of the first successful exponents.
 
 An earlier version scaled `T_N(u)^2` by the constant `mu/(4*m*gamma)` from
 the convergence proof. That constant is far too small in practice and forced
