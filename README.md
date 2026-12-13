@@ -146,12 +146,23 @@ classification, and dyadic bounds against `SemiAlgebraic` as an independent orac
 
 ## Exact Averkov parameter search
 
-The Averkov stage checks strict positivity on its compact bound using exact
-sign cells and Sturm counts. It chooses a positive dyadic `gamma` such that
-all generators are at most `2*gamma` on that set. Its epsilon search looks for
-a large valid `eps`, meaning no point satisfies `f <= 0` and every
-`g_i + 2*eps >= 0`; the original feasible set is checked first to reject invalid
-positivity inputs. Validity is monotone, so `findEps` doubles from 1 while valid
+If `f` is already strictly positive on `{B >= 0}`, the Averkov stage returns
+zero multipliers. Otherwise it tests generators from last to first using
+exact sign cells. It drops `g_i` if no point of `{B >= 0}` satisfies
+`g_i < 0` and all other still active constraints. Each deletion preserves
+the feasible set on the bound. For example, with `B = 1-x^2` and generators
+`[B, x, 2*x, x+1/2]`, only `x` remains for the Averkov search.
+
+Omitted entries receive zero Averkov multipliers. The monogenic stage still
+uses the original representation of `B`, so those entries can receive a
+contribution in the final certificate. The reduction preserves the original
+generator order and can change the certificate degree in either direction.
+
+The search chooses a positive dyadic `gamma` such that every retained generator
+is at most `2*gamma` on the bound. It checks strict positivity on the feasible
+set, then chooses `eps > 0` so that `f > 0` wherever `B >= 0` and all retained
+generators satisfy `g_i >= -2*eps`.
+Validity is monotone, so `findEps` doubles from 1 while valid
 (at most 64 doublings) or halves until valid, then runs three bisection steps
 between the last valid and first invalid values and returns the last valid one.
 It returns 1 immediately when there is nothing to separate. A larger `eps`

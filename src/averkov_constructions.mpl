@@ -14,11 +14,42 @@ local samples := {}, cell, a, b, k, s;
     return [op(samples)];
 end proc;
 
+# Return original indices needed on {B >= 0}. Before testing i, prefix[i]
+# enforces B and every earlier constraint. Suffix enforces only the later
+# constraints retained so far. Removing one at a time preserves duplicates'
+# joint effect and favors the first representative in the input.
+local averkov_active_indices := proc(gens, B, cells, x)
+local prefix := table(), charts := table(), suffix := [[-infinity,infinity,false,false]];
+local keep := [], i, witnesses;
+    prefix[1] := cells;
+    for i from 1 to nops(gens) do
+        if gens[i] = B then
+            prefix[i+1] := prefix[i];
+            next;
+        end if;
+        charts[i] := univariate_sign_chart(gens[i],x);
+        prefix[i+1] := univariate_intersect_cells(prefix[i],
+                           univariate_select_cells(charts[i],"nonnegative"));
+    end do;
+    for i from nops(gens) by -1 to 1 do
+        if gens[i] = B then next; end if;
+        witnesses := univariate_intersect_cells(prefix[i],suffix);
+        if univariate_intersect_cells(witnesses,
+               univariate_select_cells(charts[i],"negative")) <> [] then
+            keep := [i,op(keep)];
+            suffix := univariate_intersect_cells(suffix,
+                          univariate_select_cells(charts[i],"nonnegative"));
+        end if;
+    end do;
+    return keep;
+end proc;
+
 # Return SOS multipliers H such that f-dot_product(H,gens)>0 on {B_poly>=0}.
 # Every bound and every accepted exponent is checked by exact sign decisions.
 # Time is bounded by the caller's timelimit; max_N bounds the exponent search.
-local averkov_lemma_7 := proc(x, f, gens, B_poly, N_guess,
+local averkov_lemma_7 := proc(x, f, gens0, B_poly, N_guess,
                               {max_N::nonnegint := 256, gamma_bisection_steps::nonnegint := 4})
+local gens, indices, result, multipliers;
 local cells, gamma := 1, eps, g_i, samples, values, bounded, gamma_lo, gamma_mid, i;
 local N_top := 1, N_bot := 0, residual, sample_ok, exact_ok, next_N;
 $ifdef ENABLE_BINARY_SEARCH_AVKL
@@ -30,8 +61,15 @@ $ifdef LOG_TIME
 $endif
     cells := univariate_select_cells(univariate_sign_chart(B_poly,x),"nonnegative");
     if univariate_positive_on_cells(f,cells,x) then
-        return map(g_i -> 0, gens);
+        return map(g_i -> 0, gens0);
     end if;
+
+    # Keep the bound's original representation for the monogenic stage.
+    indices := averkov_active_indices(gens0,B_poly,cells,x);
+    if indices = [] then
+        error "f must be strictly positive on the nonnegative set of the generators";
+    end if;
+    gens := map(i -> gens0[i], indices);
 
     if max_N=0 then error "Averkov search exhausted max_averkov_N=%1",max_N; end if;
 
@@ -120,7 +158,12 @@ $endif
         N_top := next_N(N_top);
     end do;
     DEBUG(__FILE__, __LINE__, lprint(">> Exact Averkov exponent",N_top));
-    return map(g_i -> AVERKOV_SOS(g_i,N_top),gens);
+    multipliers := map(g_i -> AVERKOV_SOS(g_i,N_top),gens);
+    result := map(g_i -> 0, gens0);
+    for i from 1 to nops(indices) do
+        result[indices[i]] := multipliers[i];
+    end do;
+    return result;
 $ifdef LOG_TIME
     finally
         END_LOG_TIME("averkov_lemma_7");
