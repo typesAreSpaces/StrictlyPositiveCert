@@ -143,13 +143,22 @@ classification, and dyadic bounds against `SemiAlgebraic` as an independent orac
 
 ## Exact Averkov parameter search
 
-The Averkov stage checks strict positivity on its compact bound using exact
-sign cells and Sturm counts. It chooses a positive dyadic `gamma` such that
-all generators are at most `2*gamma` on that set. Its epsilon search halves a
-positive rational candidate until no point satisfies `f <= 0` and every
-`g_i + 2*eps >= 0`; the original feasible set is checked first to reject invalid
-positivity inputs. The private `findEps` now returns this safe epsilon directly,
-not the optimal separation threshold used by the earlier implementation.
+If `f` is already strictly positive on `{B >= 0}`, the Averkov stage returns
+zero multipliers. Otherwise it tests generators from last to first using
+exact sign cells. It drops `g_i` if no point of `{B >= 0}` satisfies
+`g_i < 0` and all other still active constraints. Each deletion preserves
+the feasible set on the bound. For example, with `B = 1-x^2` and generators
+`[B, x, 2*x, x+1/2]`, only `x` remains for the Averkov search.
+
+Omitted entries receive zero Averkov multipliers. The monogenic stage still
+uses the original representation of `B`, so those entries can receive a
+contribution in the final certificate. The reduction preserves the original
+generator order and can change the certificate degree in either direction.
+
+The search chooses a positive dyadic `gamma` such that every retained generator
+is at most `2*gamma` on the bound. It checks strict positivity on the feasible
+set, then chooses `eps > 0` so that `f > 0` wherever `B >= 0` and all retained
+generators satisfy `g_i >= -2*eps`.
 
 The prefactor is fixed at one. Exponents increase until the residual is
 verified strictly positive on the bound; the optional binary search retains
